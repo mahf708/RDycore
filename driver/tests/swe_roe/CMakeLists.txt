@@ -24,6 +24,8 @@ endforeach()
 
 
 # Additional tests for CGNS output
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/ex2b.yaml ${MESH_DIR}/planar_dam_10x5.msh
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 foreach(np 1 2) # test on 1, 2 processes
   set(cgns_output_args -ts_monitor_solution cgns:output/ex2b-%d.cgns -viewer_cgns_batch_size 20 -ts_monitor_solution_interval 100)
   foreach(config basic ceed preload)
@@ -34,8 +36,10 @@ foreach(np 1 2) # test on 1, 2 processes
 endforeach()
 
 # Checkpoint/restart tests
-file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/ex2b.yaml ${MESH_DIR}/planar_dam_10x5.msh
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+#
+# Each sequence below (run, stash, restart, compare) reads and writes fixed
+# filenames, so each one gets its own working directory. This allows different
+# sequences to run at the same time (e.g. with ctest -j).
 foreach(np 1 2) # test on 1, 2 processes
   foreach(config basic ceed preload)
     foreach(lang ${supported_languages})
@@ -45,24 +49,36 @@ foreach(np 1 2) # test on 1, 2 processes
         else()
           set(chkpt_sfx "h5")
         endif()
+        set(chkpt_case ${lang}_chkpt_${chkpt_fmt}_np_${np}_${config})
+        set(chkpt_dir ${CMAKE_CURRENT_BINARY_DIR}/ex2b_${chkpt_case})
+        file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/ex2b.yaml ${MESH_DIR}/planar_dam_10x5.msh
+             DESTINATION ${chkpt_dir})
 
         # run the original simulation
-        add_test(swe_roe_ex2b_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config} ${MPIEXEC} ${MPIEXEC_FLAGS} -n ${np} ${rdycore_${lang}_driver} ex2b.yaml ${${config}_args} -checkpoint_format ${chkpt_fmt})
+        add_test(NAME swe_roe_ex2b_${chkpt_case}
+                 COMMAND ${MPIEXEC} ${MPIEXEC_FLAGS} -n ${np} ${rdycore_${lang}_driver} ex2b.yaml ${${config}_args} -checkpoint_format ${chkpt_fmt}
+                 WORKING_DIRECTORY ${chkpt_dir})
 
         # stash the original ex2b simulation's final HDF5 output
-        add_test(swe_roe_ex2b_reference_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config} mv output/ex2b-0.h5 ex2b-ref.h5)
-        set_tests_properties(swe_roe_ex2b_reference_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}
-          PROPERTIES DEPENDS "swe_roe_ex2b_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}")
+        add_test(NAME swe_roe_ex2b_reference_${chkpt_case}
+                 COMMAND mv output/ex2b-0.h5 ex2b-ref.h5
+                 WORKING_DIRECTORY ${chkpt_dir})
+        set_tests_properties(swe_roe_ex2b_reference_${chkpt_case}
+          PROPERTIES DEPENDS "swe_roe_ex2b_${chkpt_case}")
 
         # restart from timestep 100
-        add_test(swe_roe_ex2b_restart_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config} ${MPIEXEC} ${MPIEXEC_FLAGS} -n ${np} ${rdycore_${lang}_driver} ex2b.yaml ${${config}_args} -restart checkpoints/ex2b.rdycore.r.0100.${chkpt_sfx})
-        set_tests_properties(swe_roe_ex2b_restart_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}
-          PROPERTIES DEPENDS "swe_roe_ex2b_reference_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}")
+        add_test(NAME swe_roe_ex2b_restart_${chkpt_case}
+                 COMMAND ${MPIEXEC} ${MPIEXEC_FLAGS} -n ${np} ${rdycore_${lang}_driver} ex2b.yaml ${${config}_args} -restart checkpoints/ex2b.rdycore.r.0100.${chkpt_sfx}
+                 WORKING_DIRECTORY ${chkpt_dir})
+        set_tests_properties(swe_roe_ex2b_restart_${chkpt_case}
+          PROPERTIES DEPENDS "swe_roe_ex2b_reference_${chkpt_case}")
 
         # compare restarted results with the reference output we stashed
-        add_test(swe_roe_ex2b_compare_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config} ${H5DIFF} ex2b-ref.h5 output/ex2b-0.h5 "/900 4.500000E-03 hr")
-        set_tests_properties(swe_roe_ex2b_compare_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}
-          PROPERTIES DEPENDS "swe_roe_ex2b_restart_${lang}_chkpt_${chkpt_fmt}_np_${np}_${config}")
+        add_test(NAME swe_roe_ex2b_compare_${chkpt_case}
+                 COMMAND ${H5DIFF} ex2b-ref.h5 output/ex2b-0.h5 "/900 4.500000E-03 hr"
+                 WORKING_DIRECTORY ${chkpt_dir})
+        set_tests_properties(swe_roe_ex2b_compare_${chkpt_case}
+          PROPERTIES DEPENDS "swe_roe_ex2b_restart_${chkpt_case}")
       endforeach()
     endforeach()
   endforeach()
